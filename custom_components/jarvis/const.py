@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 DOMAIN = "jarvis"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 CONF_INSTANZ = "instanz"
 CONF_JARVIS_URL = "jarvis_url"
@@ -25,6 +25,7 @@ ENTPRELLUNG_S = 1.0
 FREIGABE_INTERVALL_S = 60
 
 EREIGNISSE = ("timer_fertig", "erinnerung_faellig")
+ROUTINE_EREIGNIS = "gestartet"
 ZIELE = ("alle", "haupt", "hub", "flur", "handy")
 
 SERVICE_TIMER_STARTEN = "timer_starten"

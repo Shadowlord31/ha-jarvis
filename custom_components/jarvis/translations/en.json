@@ -97,6 +97,16 @@
             }
           }
         }
+      },
+      "routine": {
+        "name": "Routine",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "gestartet": "Started"
+            }
+          }
+        }
       }
     }
   },

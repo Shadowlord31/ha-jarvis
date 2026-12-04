@@ -48,6 +48,7 @@ class JarvisClient:
         self.gateway = gateway
         self.verbunden = False
         self.timer: list[dict] = []
+        self.routinen: list[dict] | None = None      # None: (noch) keine Liste, z. B. aelteres Jarvis
         self.gateway_ok: bool | None = None
         self.gateway_version = ""
         self._ws: aiohttp.ClientWebSocketResponse | None = None
@@ -59,6 +60,8 @@ class JarvisClient:
         self._bei_abo: list[Callable[[list[str]], None]] = []
         self._bei_verbunden: list[Callable[[], None]] = []
         self._bei_kalender: list[Callable[[], None]] = []
+        self._bei_routinen: list[Callable[[list[dict]], None]] = []
+        self._bei_routine: list[Callable[[dict], None]] = []
         self._sende_sperre = asyncio.Lock()
 
     # ---- Abos der Entitaeten
@@ -88,6 +91,17 @@ class JarvisClient:
         self._bei_kalender.append(fn)
         return lambda: self._bei_kalender.remove(fn)
 
+    @callback
+    def bei_routinen(self, fn: Callable[[list[dict]], None]) -> Callable[[], None]:
+        """Wird mit jeder (vollstaendigen) Routinenliste aufgerufen."""
+        self._bei_routinen.append(fn)
+        return lambda: self._bei_routinen.remove(fn)
+
+    @callback
+    def bei_routine(self, fn: Callable[[dict], None]) -> Callable[[], None]:
+        self._bei_routine.append(fn)
+        return lambda: self._bei_routine.remove(fn)
+
     def _status_melden(self) -> None:
         for fn in list(self._bei_status):
             fn()
@@ -110,6 +124,7 @@ class JarvisClient:
     def _abbauen(self) -> None:
         self.verbunden = False
         self.timer = []
+        self.routinen = None
         for z in self._offen.values():
             if not z.done():
                 z.set_exception(JarvisFehler("not_connected", NICHT_ERREICHBAR))
@@ -165,6 +180,15 @@ class JarvisClient:
             self._status_melden()
         elif typ == "ereignis":
             for fn in list(self._bei_ereignis):
+                fn(m)
+        elif typ == "routinen":
+            if isinstance(m.get("liste"), list):
+                self.routinen = [r for r in m["liste"] if isinstance(r, dict)]
+                for fn in list(self._bei_routinen):
+                    fn(self.routinen)
+                self._status_melden()
+        elif typ == "routine":
+            for fn in list(self._bei_routine):
                 fn(m)
         elif typ == "kalender_geaendert":
             for fn in list(self._bei_kalender):

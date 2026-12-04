@@ -70,7 +70,7 @@ async def _abbauen(hass, e):
 
 def test_versionen_gleich():
     manifest = json.loads((Path(kalender_modul.__file__).parent / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.3.0"
+    assert manifest["version"] == VERSION == "0.4.0"
 
 
 async def test_vier_entitaeten(hass, daten, fake_jarvis):

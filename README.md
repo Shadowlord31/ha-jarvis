@@ -19,7 +19,7 @@ Jarvis (NAS, Docker)  <-- WebSocket (outbound from HA) -->  Integration "jarvis"
 - Verbindet sich **ausgehend** per WebSocket mit Jarvis (`ws://<NAS-IP>:8340/ws/ha`) – kein offener Port in Home Assistant nötig.
 - Reicht Anfragen von Jarvis an das **Jarvis-Gateway-Add-on** durch (nur eine feste Positivliste von Pfaden).
 - Meldet Zustandsänderungen der im Gateway freigegebenen Entitäten an Jarvis.
-- Stellt Dienste, Sensoren, ein Ereignis und vier Kalender für Timer, Meldungen und Aufgaben bereit.
+- Stellt Dienste, Sensoren, ein Ereignis, Routinen-Ereignisse und vier Kalender für Timer, Meldungen und Aufgaben bereit.
 
 ### Installation (HACS)
 
@@ -61,6 +61,37 @@ Antwort: `erreicht` (Zahl der Verbindungen), `personen` (erreichte Personen), `n
 
 `binary_sensor.jarvis_verbunden`, `sensor.jarvis_aktive_timer`, `sensor.jarvis_naechster_timer`, `event.jarvis_ereignisse` (`timer_fertig`, `erinnerung_faellig`). Ist Jarvis nicht erreichbar, sind die Sensoren *nicht verfügbar* und die Dienste melden „Jarvis ist nicht erreichbar“. Es wird nichts zwischengespeichert.
 
+### Routinen (ab 0.4.0)
+
+Je Jarvis-Routine mit eingeschalteter Übergabe (Jarvis-Admin → *Routinen*) gibt es `event.jarvis_routine_<id>` (die ID zeigt der Jarvis-Admin mit Kopierknopf). Ereignistyp `gestartet`, Attribute `routine_id`, `name`, `person` (Name oder `unbekannt`) und `geraet` (Gerätename in Jarvis). **Die Integration führt selbst nichts aus** – was passiert, legst du in Automationen fest.
+
+- Anlegen, Umbenennen, Deaktivieren und Löschen in Jarvis kommt ohne Neustart an. Deaktivierte Routinen sind *nicht verfügbar*, gelöschte verschwinden.
+- Ist die Verbindung weg, sind die Entitäten nicht verfügbar, gelöscht wird dabei nichts. Verpasste Ereignisse werden nicht nachgeholt.
+- Voraussetzung ist ein Jarvis-Stand mit Routinen; mit einem älteren passiert nichts.
+
+Beispiel-Automation:
+
+```yaml
+- alias: Nach der Guten-Morgen-Routine
+  triggers:
+    - trigger: state
+      entity_id: event.jarvis_routine_guten_morgen
+  conditions:
+    # nicht beim Wiederverbinden oder Neustart auslösen
+    - condition: template
+      value_template: >
+        {{ trigger.from_state is not none and trigger.from_state.state != 'unavailable'
+           and trigger.to_state.state not in ['unavailable', 'unknown'] }}
+    - condition: template
+      value_template: "{{ trigger.to_state.attributes.geraet == 'Echo Küche' }}"
+    - condition: template
+      value_template: "{{ trigger.to_state.attributes.person in ['unbekannt', 'Anna'] }}"
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.kueche
+```
+
 ### Kalender (ab 0.3.0, nur Anzeige)
 
 Vier Kalender-Entitäten zeigen, was in Jarvis ansteht: `calendar.jarvis_haupt_termine`, `calendar.jarvis_haupt_geburtstage`, `calendar.jarvis_haupt_aufgaben`, `calendar.jarvis_haupt_dienst` (der Teil nach `jarvis_` ist der Instanzname; in einer englischen HA-Oberfläche heißen sie *Appointments*, *Birthdays*, *Tasks*, *Duty*). Anlegen, Ändern und Abhaken bleibt in Jarvis.
@@ -99,6 +130,10 @@ Siehe [SECURITY.md](SECURITY.md). Zugangsdaten stehen nur im Config Entry; die D
 ### Entities (device "Jarvis (<instance>)")
 
 `binary_sensor.jarvis_verbunden`, `sensor.jarvis_aktive_timer`, `sensor.jarvis_naechster_timer`, `event.jarvis_ereignisse`. While Jarvis is unreachable the sensors are *unavailable* and services raise "Jarvis ist nicht erreichbar". Nothing is cached.
+
+### Routines (since 0.4.0)
+
+Every Jarvis routine with hand-over enabled (Jarvis admin → *Routinen*) gets `event.jarvis_routine_<id>`. Event type `gestartet`, attributes `routine_id`, `name`, `person` (name or `unbekannt`) and `geraet` (device name in Jarvis). The integration runs no actions itself; use automations (trigger on the state change, condition on `person`/`geraet`, ignore transitions from `unavailable`, see the example in the German section). Creating, renaming, disabling and deleting in Jarvis arrives without a restart; a dropped connection deletes nothing and missed events are not replayed.
 
 ### Calendars (since 0.3.0, display only)
 
