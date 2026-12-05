@@ -3,28 +3,26 @@
     "step": {
       "user": {
         "title": "Jarvis",
-        "description": "Connects Home Assistant to Jarvis. The integration connects outbound to Jarvis (e.g. ws://192.168.1.10:8340/ws/ha) and to the Jarvis gateway add-on.",
+        "description": "Connects Home Assistant to Jarvis. The integration connects outbound to Jarvis, preferably over the home network (e.g. ws://192.168.1.10:8340/ws/ha).",
         "data": {
           "instanz": "Instance",
           "jarvis_url": "Jarvis address",
           "jarvis_token": "Jarvis token",
-          "gateway_url": "Gateway address",
-          "gateway_token": "Gateway token"
+          "airfryer_skript": "Air fryer script",
+          "airfryer_meldung_sensor": "Air fryer message sensor"
         },
         "data_description": {
           "jarvis_url": "ws://NAS-IP:8340/ws/ha (wss:// is allowed)",
           "jarvis_token": "Token from ha_integration.token in Jarvis' config.json",
-          "gateway_url": "Address of the Jarvis gateway add-on",
-          "gateway_token": "API token of the gateway"
+          "airfryer_skript": "Script that sends a programme to the fryer (variables zone, modus, temperatur, zeit). Jarvis runs nothing else.",
+          "airfryer_meldung_sensor": "Sensor holding the fryer's last message (feedback)."
         }
       }
     },
     "error": {
       "ungueltige_adresse": "Invalid address.",
       "jarvis_nicht_erreichbar": "Jarvis is not reachable.",
-      "jarvis_token": "Jarvis rejects the token.",
-      "gateway_nicht_erreichbar": "The gateway is not reachable.",
-      "gateway_token": "The gateway rejects the token."
+      "jarvis_token": "Jarvis rejects the token."
     },
     "abort": {
       "already_configured": "This instance is already set up."
@@ -37,17 +35,19 @@
         "data": {
           "jarvis_url": "Jarvis address",
           "jarvis_token": "Jarvis token",
-          "gateway_url": "Gateway address",
-          "gateway_token": "Gateway token"
+          "airfryer_skript": "Air fryer script",
+          "airfryer_meldung_sensor": "Air fryer message sensor"
+        },
+        "data_description": {
+          "airfryer_skript": "Script that sends a programme to the fryer (variables zone, modus, temperatur, zeit). Jarvis runs nothing else.",
+          "airfryer_meldung_sensor": "Sensor holding the fryer's last message (feedback)."
         }
       }
     },
     "error": {
       "ungueltige_adresse": "Invalid address.",
       "jarvis_nicht_erreichbar": "Jarvis is not reachable.",
-      "jarvis_token": "Jarvis rejects the token.",
-      "gateway_nicht_erreichbar": "The gateway is not reachable.",
-      "gateway_token": "The gateway rejects the token."
+      "jarvis_token": "Jarvis rejects the token."
     }
   },
   "selector": {
@@ -94,16 +94,6 @@
             "state": {
               "timer_fertig": "Timer finished",
               "erinnerung_faellig": "Reminder due"
-            }
-          }
-        }
-      },
-      "routine": {
-        "name": "Routine",
-        "state_attributes": {
-          "event_type": {
-            "state": {
-              "gestartet": "Started"
             }
           }
         }

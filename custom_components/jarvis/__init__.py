@@ -1,4 +1,4 @@
-"""Jarvis: eine Verbindung zwischen Jarvis und Home Assistant (Integration + Gateway)."""
+"""Jarvis: eine Verbindung zwischen Jarvis und Home Assistant (Timer, Meldungen, Aufgaben, Kalender, Airfryer)."""
 
 from __future__ import annotations
 
@@ -11,15 +11,15 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .airfryer import Airfryer
 from .client import JarvisClient
-from .const import (CONF_GATEWAY_TOKEN, CONF_GATEWAY_URL, CONF_INSTANZ, CONF_JARVIS_TOKEN, CONF_JARVIS_URL, DOMAIN,
-                    SERVICE_AUFGABE_ANLEGEN, SERVICE_AUFGABE_ERLEDIGT, SERVICE_MELDUNG, SERVICE_TIMER_STARTEN,
+from .const import (ALT_GATEWAY, CONF_AIRFRYER_SENSOR, CONF_AIRFRYER_SKRIPT, CONF_INSTANZ, CONF_JARVIS_TOKEN, CONF_JARVIS_URL, DOMAIN,
+                    STANDARD_AIRFRYER_SENSOR, STANDARD_AIRFRYER_SKRIPT, SERVICE_AUFGABE_ANLEGEN, SERVICE_AUFGABE_ERLEDIGT, SERVICE_MELDUNG, SERVICE_TIMER_STARTEN,
                     SERVICE_TIMER_STOPPEN, NICHT_ERREICHBAR)
-from .gateway_zugang import GatewayZugang
 from .kalender import KalenderDaten
-from .zustand import ZustandsPush
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.EVENT, Platform.CALENDAR]
@@ -28,7 +28,6 @@ PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.EVENT, Platform.C
 @dataclass
 class Laufzeit:
     client: JarvisClient
-    push: ZustandsPush
     kalender: KalenderDaten
 
 
@@ -118,19 +117,36 @@ def _services(hass: HomeAssistant) -> None:
         hass.services.async_register(DOMAIN, name, fn, schema=schema, supports_response=antwort)
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Bis 0.4.x (Version 1): Gateway-Adresse und -Token waren Pflicht und jede Routine hatte eine Event-Entitaet. Beides entfaellt;
+    Airfryer-Skript und Meldungs-Sensor bekommen die bisher in Jarvis ueblichen Werte."""
+    if entry.version > 2:
+        return False
+    if entry.version == 1:
+        daten = {k: v for k, v in entry.data.items() if k not in ALT_GATEWAY}
+        daten.setdefault(CONF_AIRFRYER_SKRIPT, STANDARD_AIRFRYER_SKRIPT)
+        daten.setdefault(CONF_AIRFRYER_SENSOR, STANDARD_AIRFRYER_SENSOR)
+        optionen = {k: v for k, v in entry.options.items() if k not in ALT_GATEWAY}
+        register = er.async_get(hass)
+        for e in er.async_entries_for_config_entry(register, entry.entry_id):
+            if e.domain == "event" and e.unique_id.startswith(f"{entry.entry_id}_routine_"):
+                register.async_remove(e.entity_id)
+        hass.config_entries.async_update_entry(entry, data=daten, options=optionen, version=2)
+        _LOGGER.info("Jarvis: Einrichtung ohne Gateway umgestellt")
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: JarvisConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     daten = {**entry.data, **entry.options}
-    gateway = GatewayZugang(session, daten[CONF_GATEWAY_URL], daten[CONF_GATEWAY_TOKEN])
-    client = JarvisClient(hass, session, daten[CONF_INSTANZ], daten[CONF_JARVIS_URL], daten[CONF_JARVIS_TOKEN], gateway)
-    push = ZustandsPush(hass, client)
+    airfryer = Airfryer(hass, daten.get(CONF_AIRFRYER_SKRIPT), daten.get(CONF_AIRFRYER_SENSOR))
+    client = JarvisClient(hass, session, daten[CONF_INSTANZ], daten[CONF_JARVIS_URL], daten[CONF_JARVIS_TOKEN], airfryer)
     kalender = KalenderDaten(hass, client)
     entry.async_on_unload(client.bei_verbunden(lambda: hass.async_create_task(kalender.async_request_refresh())))
     entry.async_on_unload(client.bei_kalender(lambda: hass.async_create_task(kalender.async_request_refresh())))
-    entry.runtime_data = Laufzeit(client, push, kalender)
+    entry.runtime_data = Laufzeit(client, kalender)
     _services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    push.start()
     client.start()
     entry.async_on_unload(entry.add_update_listener(_neu_laden))
     return True
@@ -143,7 +159,6 @@ async def _neu_laden(hass: HomeAssistant, entry: JarvisConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: JarvisConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
-        entry.runtime_data.push.stop()
         await entry.runtime_data.client.stop()
         if not any(e.entry_id != entry.entry_id and getattr(e, "runtime_data", None) for e in hass.config_entries.async_entries(DOMAIN)):
             for name in (SERVICE_TIMER_STARTEN, SERVICE_TIMER_STOPPEN, SERVICE_MELDUNG, SERVICE_AUFGABE_ANLEGEN, SERVICE_AUFGABE_ERLEDIGT):

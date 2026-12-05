@@ -4,10 +4,9 @@ Dies ist ein privates Hobbyprojekt ohne Garantie und ohne kommerziellen Support.
 
 ## Was die Integration tut und nicht tut
 
-- Die Integration verbindet sich **ausgehend** zu Jarvis und zum Jarvis-Gateway. Sie öffnet keinen Port in Home Assistant.
-- Zugangsdaten (Jarvis-Token, Gateway-Token) liegen nur im Config Entry und werden weder geloggt noch in der Diagnose ausgegeben.
-- Jarvis kann über die Leitung nur eine feste Positivliste von Gateway-Pfaden abfragen (`GET /health`, `/areas`, `/entities`, `/entities/{id}`, `/history`, `POST /call`, `/call_many`). Alles andere wird abgelehnt.
-- Die Integration führt keine freien Home-Assistant-Dienstaufrufe aus; die Freigabe, was Jarvis steuern darf, liegt allein im Gateway.
+- Die Integration verbindet sich **ausgehend** zu Jarvis. Sie öffnet keinen Port in Home Assistant.
+- Das Jarvis-Token liegt nur im Config Entry und wird weder geloggt noch in der Diagnose ausgegeben.
+- Jarvis kann über die Leitung genau eine Sache auslösen: das in der Integration gewählte Airfryer-Skript, mit Zone, Modus, Temperatur und Zeit in festen Grenzen. Welches Skript läuft, bestimmt allein Home Assistant.
 - Verwende `wss://`, wenn die Leitung nicht im vertrauenswürdigen Heimnetz bleibt.
 
 ## Sicherheitslücke melden

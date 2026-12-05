@@ -13,8 +13,8 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
+from .airfryer import Airfryer, AirfryerFehler
 from .const import (BACKOFF_MAX, BACKOFF_START, BEFEHL_ZEIT, NICHT_ERREICHBAR, VERBINDEN_ZEIT, VERSION)
-from .gateway_zugang import GatewayFehler, GatewayZugang, NichtErlaubt
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,26 +42,20 @@ def ws_adresse(url: str) -> str:
 
 class JarvisClient:
     def __init__(self, hass: HomeAssistant, session: aiohttp.ClientSession, instanz: str, url: str, token: str,
-                 gateway: GatewayZugang) -> None:
+                 airfryer: Airfryer) -> None:
         self.hass, self.session, self.instanz = hass, session, instanz
         self._url, self._token = ws_adresse(url), token
-        self.gateway = gateway
+        self.airfryer = airfryer
         self.verbunden = False
         self.timer: list[dict] = []
-        self.routinen: list[dict] | None = None      # None: (noch) keine Liste, z. B. aelteres Jarvis
-        self.gateway_ok: bool | None = None
-        self.gateway_version = ""
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._task: asyncio.Task | None = None
         self._offen: dict[str, asyncio.Future] = {}
         self._hintergrund: set[asyncio.Task] = set()
         self._bei_status: list[Callable[[], None]] = []
         self._bei_ereignis: list[Callable[[dict], None]] = []
-        self._bei_abo: list[Callable[[list[str]], None]] = []
         self._bei_verbunden: list[Callable[[], None]] = []
         self._bei_kalender: list[Callable[[], None]] = []
-        self._bei_routinen: list[Callable[[list[dict]], None]] = []
-        self._bei_routine: list[Callable[[dict], None]] = []
         self._sende_sperre = asyncio.Lock()
 
     # ---- Abos der Entitaeten
@@ -76,11 +70,6 @@ class JarvisClient:
         return lambda: self._bei_ereignis.remove(fn)
 
     @callback
-    def bei_abo(self, fn: Callable[[list[str]], None]) -> Callable[[], None]:
-        self._bei_abo.append(fn)
-        return lambda: self._bei_abo.remove(fn)
-
-    @callback
     def bei_verbunden(self, fn: Callable[[], None]) -> Callable[[], None]:
         """Wird nach jedem (Wieder-)Verbinden aufgerufen, sobald das Hallo gesendet ist."""
         self._bei_verbunden.append(fn)
@@ -90,17 +79,6 @@ class JarvisClient:
     def bei_kalender(self, fn: Callable[[], None]) -> Callable[[], None]:
         self._bei_kalender.append(fn)
         return lambda: self._bei_kalender.remove(fn)
-
-    @callback
-    def bei_routinen(self, fn: Callable[[list[dict]], None]) -> Callable[[], None]:
-        """Wird mit jeder (vollstaendigen) Routinenliste aufgerufen."""
-        self._bei_routinen.append(fn)
-        return lambda: self._bei_routinen.remove(fn)
-
-    @callback
-    def bei_routine(self, fn: Callable[[dict], None]) -> Callable[[], None]:
-        self._bei_routine.append(fn)
-        return lambda: self._bei_routine.remove(fn)
 
     def _status_melden(self) -> None:
         for fn in list(self._bei_status):
@@ -124,7 +102,6 @@ class JarvisClient:
     def _abbauen(self) -> None:
         self.verbunden = False
         self.timer = []
-        self.routinen = None
         for z in self._offen.values():
             if not z.done():
                 z.set_exception(JarvisFehler("not_connected", NICHT_ERREICHBAR))
@@ -181,22 +158,13 @@ class JarvisClient:
         elif typ == "ereignis":
             for fn in list(self._bei_ereignis):
                 fn(m)
-        elif typ == "routinen":
-            if isinstance(m.get("liste"), list):
-                self.routinen = [r for r in m["liste"] if isinstance(r, dict)]
-                for fn in list(self._bei_routinen):
-                    fn(self.routinen)
-                self._status_melden()
-        elif typ == "routine":
-            for fn in list(self._bei_routine):
-                fn(m)
         elif typ == "kalender_geaendert":
             for fn in list(self._bei_kalender):
                 fn()
-        elif typ == "gateway":
-            self._spaeter(self._gateway(m))
-        elif typ == "abo":
-            self._spaeter(self._abo(m))
+        elif typ == "airfryer":
+            self._spaeter(self._airfryer(m))
+        elif typ == "gateway":                  # Jarvis bis Stand Stufe 5 fragt noch: sofort ablehnen statt haengen lassen
+            self._spaeter(self._ablehnen(m, "Die Integration reicht seit 0.5.0 nichts mehr an das Gateway durch."))
         elif isinstance(m.get("id"), str) and (z := self._offen.get(m["id"])) is not None and not z.done():
             z.set_result(m)
 
@@ -213,46 +181,25 @@ class JarvisClient:
             await ws.send_str(json.dumps(daten, ensure_ascii=False))
 
     async def _hallo(self) -> None:
-        ok, version = await self.gateway_gesundheit()
-        await self._senden({"typ": "hallo", "instanz": self.instanz, "ha_version": HA_VERSION,
-                            "gateway": {"ok": ok, "version": version}})
-
-    async def gateway_gesundheit(self) -> tuple[bool, str]:
-        try:
-            st, d = await self.gateway.anfrage("GET", "/health")
-        except (GatewayFehler, NichtErlaubt):
-            ok, version = False, ""
-        else:
-            ok, version = st < 400, str(d.get("version") or "")
-        self.gateway_ok, self.gateway_version = ok, version
-        return ok, version
+        await self._senden({"typ": "hallo", "instanz": self.instanz, "ha_version": HA_VERSION, "kann": ["airfryer"]})
 
     # ---- Anfragen von Jarvis
-    async def _gateway(self, m: dict) -> None:
-        rid = m.get("id")
-        try:
-            status, daten = await self.gateway.anfrage(m.get("methode"), m.get("pfad"), m.get("params"), m.get("body"))
-            antwort = {"id": rid, "ok": status < 400, "status": status, "daten": daten}
-        except NichtErlaubt as e:
-            antwort = {"id": rid, "ok": False, "fehler": {"code": "not_allowed", "text": str(e)}}
-        except GatewayFehler as e:
-            antwort = {"id": rid, "ok": False, "fehler": {"code": e.code, "text": e.text}}
+    async def _antworten(self, antwort: dict) -> None:
         try:
             await self._senden(antwort)
         except JarvisFehler:
             pass
 
-    async def _abo(self, m: dict) -> None:
-        eids = [str(e) for e in (m.get("entities") or []) if isinstance(e, str)][:2000]
-        try:
-            await self._senden({"id": m.get("id"), "ok": True, "daten": {"anzahl": len(eids)}})
-        except JarvisFehler:
-            return
-        for fn in list(self._bei_abo):
-            fn(eids)
+    async def _ablehnen(self, m: dict, text: str) -> None:
+        await self._antworten({"id": m.get("id"), "ok": False, "fehler": {"code": "not_allowed", "text": text}})
 
-    async def zustand_senden(self, entity_id: str, zustand, attribute: dict) -> None:
-        await self._senden({"typ": "zustand", "entity_id": entity_id, "zustand": zustand, "attribute": attribute})
+    async def _airfryer(self, m: dict) -> None:
+        rid = m.get("id")
+        try:
+            antwort = {"id": rid, "ok": True, "daten": await self.airfryer.senden(m)}
+        except AirfryerFehler as e:
+            antwort = {"id": rid, "ok": False, "fehler": {"code": e.code, "text": e.text}}
+        await self._antworten(antwort)
 
     # ---- Befehle an Jarvis
     async def befehl(self, aktion: str, **felder) -> dict:

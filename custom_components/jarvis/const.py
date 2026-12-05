@@ -3,30 +3,27 @@
 from datetime import timedelta
 
 DOMAIN = "jarvis"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 CONF_INSTANZ = "instanz"
 CONF_JARVIS_URL = "jarvis_url"
 CONF_JARVIS_TOKEN = "jarvis_token"
-CONF_GATEWAY_URL = "gateway_url"
-CONF_GATEWAY_TOKEN = "gateway_token"
+CONF_AIRFRYER_SKRIPT = "airfryer_skript"
+CONF_AIRFRYER_SENSOR = "airfryer_meldung_sensor"
+ALT_GATEWAY = ("gateway_url", "gateway_token")          # bis 0.4.x gespeichert; die Umstellung entfernt sie
 
 STANDARD_INSTANZ = "haupt"
-STANDARD_GATEWAY_URL = "http://3744e95d-jarvis-gateway:3003"
+STANDARD_AIRFRYER_SKRIPT = "script.airfryer_programm"
+STANDARD_AIRFRYER_SENSOR = "sensor.cosori_dual_blaze_letzte_meldung"
 INSTANZEN = ("haupt", "garten")
 
-GATEWAY_API = "/api/v1"
-GATEWAY_ZEIT = 12
+AIRFRYER_WARTEN_S = 15
 BEFEHL_ZEIT = 10
 VERBINDEN_ZEIT = 10
 BACKOFF_START = 1
 BACKOFF_MAX = 60
-ENTPRELLUNG_S = 1.0
-FREIGABE_INTERVALL_S = 60
 
 EREIGNISSE = ("timer_fertig", "erinnerung_faellig")
-ROUTINE_EREIGNIS = "gestartet"
-ZIELE = ("alle", "haupt", "hub", "flur", "handy")
 
 SERVICE_TIMER_STARTEN = "timer_starten"
 SERVICE_TIMER_STOPPEN = "timer_stoppen"

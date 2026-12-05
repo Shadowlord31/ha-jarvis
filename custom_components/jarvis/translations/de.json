@@ -3,28 +3,26 @@
     "step": {
       "user": {
         "title": "Jarvis",
-        "description": "Verbindet Home Assistant mit Jarvis. Die Integration verbindet sich ausgehend zu Jarvis (z. B. ws://192.168.1.10:8340/ws/ha) und zum Jarvis-Gateway-Add-on.",
+        "description": "Verbindet Home Assistant mit Jarvis. Die Integration verbindet sich ausgehend zu Jarvis, am besten über das Heimnetz (z. B. ws://192.168.1.10:8340/ws/ha).",
         "data": {
           "instanz": "Instanz",
           "jarvis_url": "Jarvis-Adresse",
           "jarvis_token": "Jarvis-Token",
-          "gateway_url": "Gateway-Adresse",
-          "gateway_token": "Gateway-Token"
+          "airfryer_skript": "Airfryer-Skript",
+          "airfryer_meldung_sensor": "Airfryer: Meldungs-Sensor"
         },
         "data_description": {
           "jarvis_url": "ws://NAS-IP:8340/ws/ha (wss:// ist erlaubt)",
           "jarvis_token": "Token aus ha_integration.token in der config.json von Jarvis",
-          "gateway_url": "Adresse des Jarvis-Gateway-Add-ons",
-          "gateway_token": "API-Token des Gateways"
+          "airfryer_skript": "Skript, das ein Programm an die Fritteuse gibt (Variablen zone, modus, temperatur, zeit). Mehr führt Jarvis nicht aus.",
+          "airfryer_meldung_sensor": "Sensor mit der letzten Meldung der Fritteuse (Rückmeldung)."
         }
       }
     },
     "error": {
       "ungueltige_adresse": "Ungültige Adresse.",
       "jarvis_nicht_erreichbar": "Jarvis ist nicht erreichbar.",
-      "jarvis_token": "Jarvis lehnt das Token ab.",
-      "gateway_nicht_erreichbar": "Das Gateway ist nicht erreichbar.",
-      "gateway_token": "Das Gateway lehnt das Token ab."
+      "jarvis_token": "Jarvis lehnt das Token ab."
     },
     "abort": {
       "already_configured": "Diese Instanz ist schon eingerichtet."
@@ -37,17 +35,19 @@
         "data": {
           "jarvis_url": "Jarvis-Adresse",
           "jarvis_token": "Jarvis-Token",
-          "gateway_url": "Gateway-Adresse",
-          "gateway_token": "Gateway-Token"
+          "airfryer_skript": "Airfryer-Skript",
+          "airfryer_meldung_sensor": "Airfryer: Meldungs-Sensor"
+        },
+        "data_description": {
+          "airfryer_skript": "Skript, das ein Programm an die Fritteuse gibt (Variablen zone, modus, temperatur, zeit). Mehr führt Jarvis nicht aus.",
+          "airfryer_meldung_sensor": "Sensor mit der letzten Meldung der Fritteuse (Rückmeldung)."
         }
       }
     },
     "error": {
       "ungueltige_adresse": "Ungültige Adresse.",
       "jarvis_nicht_erreichbar": "Jarvis ist nicht erreichbar.",
-      "jarvis_token": "Jarvis lehnt das Token ab.",
-      "gateway_nicht_erreichbar": "Das Gateway ist nicht erreichbar.",
-      "gateway_token": "Das Gateway lehnt das Token ab."
+      "jarvis_token": "Jarvis lehnt das Token ab."
     }
   },
   "selector": {
@@ -94,16 +94,6 @@
             "state": {
               "timer_fertig": "Timer fertig",
               "erinnerung_faellig": "Erinnerung fällig"
-            }
-          }
-        }
-      },
-      "routine": {
-        "name": "Routine",
-        "state_attributes": {
-          "event_type": {
-            "state": {
-              "gestartet": "Gestartet"
             }
           }
         }

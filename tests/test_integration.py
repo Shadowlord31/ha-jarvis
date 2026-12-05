@@ -11,11 +11,11 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.diagnostics import get_diagnostics_for_config_entry
 
-from custom_components.jarvis import zustand
-from custom_components.jarvis.const import (CONF_GATEWAY_TOKEN, CONF_GATEWAY_URL, CONF_INSTANZ, CONF_JARVIS_TOKEN,
+from custom_components.jarvis import airfryer
+from custom_components.jarvis.const import (CONF_AIRFRYER_SENSOR, CONF_AIRFRYER_SKRIPT, CONF_INSTANZ, CONF_JARVIS_TOKEN,
                                             CONF_JARVIS_URL, DOMAIN)
 
-from .conftest import GATEWAY_TOKEN, JARVIS_TOKEN
+from .conftest import JARVIS_TOKEN
 
 
 def _id(hass, plattform, schluessel):
@@ -45,19 +45,9 @@ async def test_flow_falsches_jarvis_token(hass, daten):
     assert r["type"] is FlowResultType.FORM and r["errors"] == {CONF_JARVIS_TOKEN: "jarvis_token"}
 
 
-async def test_flow_falsches_gateway_token(hass, daten):
-    r = await _flow(hass, {**daten, CONF_GATEWAY_TOKEN: "falsch"})
-    assert r["errors"] == {CONF_GATEWAY_TOKEN: "gateway_token"}
-
-
 async def test_flow_jarvis_nicht_erreichbar(hass, daten):
     r = await _flow(hass, {**daten, CONF_JARVIS_URL: "ws://127.0.0.1:9/ws/ha"})
     assert r["errors"] == {CONF_JARVIS_URL: "jarvis_nicht_erreichbar"}
-
-
-async def test_flow_gateway_nicht_erreichbar(hass, daten):
-    r = await _flow(hass, {**daten, CONF_GATEWAY_URL: "http://127.0.0.1:9"})
-    assert r["errors"] == {CONF_GATEWAY_URL: "gateway_nicht_erreichbar"}
 
 
 async def test_flow_ungueltige_adresse(hass, daten):
@@ -70,30 +60,114 @@ async def test_flow_doppelt(hass, daten, eintrag):
     assert r["type"] is FlowResultType.ABORT
 
 
-async def test_options_flow(hass, eintrag, fake_gateway):
+async def test_options_flow(hass, eintrag):
     r = await hass.config_entries.options.async_init(eintrag.entry_id)
     assert r["type"] is FlowResultType.FORM
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {
-        CONF_JARVIS_URL: eintrag.data[CONF_JARVIS_URL], CONF_JARVIS_TOKEN: JARVIS_TOKEN,
-        CONF_GATEWAY_URL: fake_gateway.url, CONF_GATEWAY_TOKEN: "falsch"})
-    assert r["errors"] == {CONF_GATEWAY_TOKEN: "gateway_token"}
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {
-        CONF_JARVIS_URL: eintrag.data[CONF_JARVIS_URL], CONF_JARVIS_TOKEN: JARVIS_TOKEN,
-        CONF_GATEWAY_URL: fake_gateway.url, CONF_GATEWAY_TOKEN: GATEWAY_TOKEN})
+    felder = {str(k) for k in r["data_schema"].schema}
+    assert felder == {CONF_JARVIS_URL, CONF_JARVIS_TOKEN, CONF_AIRFRYER_SKRIPT, CONF_AIRFRYER_SENSOR}
+    basis = {CONF_JARVIS_URL: eintrag.data[CONF_JARVIS_URL], CONF_JARVIS_TOKEN: JARVIS_TOKEN}
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {**basis, CONF_JARVIS_TOKEN: "falsch-falsch-falsch"})
+    assert r["errors"] == {CONF_JARVIS_TOKEN: "jarvis_token"}
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {**basis, CONF_AIRFRYER_SKRIPT: "script.fritteuse", CONF_AIRFRYER_SENSOR: "sensor.meldung"})
     assert r["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert eintrag.state is ConfigEntryState.LOADED
+    assert eintrag.runtime_data.client.airfryer.skript == "script.fritteuse" and eintrag.runtime_data.client.airfryer.sensor == "sensor.meldung"
+
+
+# ---------- Umstellung von 0.4.x
+async def test_umstellung_ohne_gateway(hass, daten, fake_jarvis):
+    alt = {**daten, "gateway_url": "http://gateway.invalid:3003", "gateway_token": "gateway-geheim"}
+    e = MockConfigEntry(domain=DOMAIN, data=alt, options={"gateway_url": "http://x.invalid", "gateway_token": "y"}, unique_id="haupt", version=1)
+    e.add_to_hass(hass)
+    register = er.async_get(hass)
+    routine = register.async_get_or_create("event", DOMAIN, f"{e.entry_id}_routine_guten_morgen", config_entry=e).entity_id
+    assert await hass.config_entries.async_setup(e.entry_id)
+    h = await fake_jarvis.naechste("hallo")
+    await hass.async_block_till_done()
+    assert e.version == 2 and "gateway_url" not in {**e.data, **e.options} and "gateway_token" not in {**e.data, **e.options}
+    assert e.data[CONF_JARVIS_TOKEN] == JARVIS_TOKEN
+    assert e.data[CONF_AIRFRYER_SKRIPT] == "script.airfryer_programm" and e.data[CONF_AIRFRYER_SENSOR] == "sensor.cosori_dual_blaze_letzte_meldung"
+    assert register.async_get(routine) is None
+    assert h["kann"] == ["airfryer"] and "gateway" not in h
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+
+# ---------- Airfryer
+PROGRAMM = {"typ": "airfryer", "zone": "zone_1", "modus": "AirFry", "temperatur": 180, "zeit": 12}
+
+
+@pytest.fixture
+async def fritteuse(hass, eintrag):
+    """Ein Skript, das den Aufruf merkt und die Rueckmeldung im Sensor setzt (wie das Cosori-Skript)."""
+    aufrufe = []
+    sensor = "sensor.cosori_dual_blaze_letzte_meldung"
+    hass.states.async_set(sensor, "alt")
+    hass.states.async_set("script.airfryer_programm", "off")
+    a = eintrag.runtime_data.client.airfryer
+    a.skript, a.sensor = "script.airfryer_programm", sensor
+    antwort = {"text": "OK - Zone 1: AirFry 180 C 12 min gesendet"}
+
+    async def turn_on(call):
+        aufrufe.append(dict(call.data))
+        if antwort["text"]:
+            hass.loop.call_later(0.05, hass.states.async_set, sensor, antwort["text"])
+
+    hass.services.async_register("script", "turn_on", turn_on)
+    return aufrufe, antwort
+
+
+async def test_airfryer_senden(hass, fritteuse, fake_jarvis):
+    aufrufe, _ = fritteuse
+    a = await fake_jarvis.frage({"id": "1", **PROGRAMM})
+    assert a == {"id": "1", "ok": True, "daten": {"vorher": "alt", "nachher": "OK - Zone 1: AirFry 180 C 12 min gesendet"}}
+    assert aufrufe == [{"entity_id": "script.airfryer_programm", "variables": {"zone": "zone_1", "modus": "AirFry", "temperatur": 180, "zeit": 12}}]
+
+
+async def test_airfryer_ohne_neue_meldung(hass, fritteuse, fake_jarvis, monkeypatch):
+    monkeypatch.setattr(airfryer, "AIRFRYER_WARTEN_S", 0.2)
+    aufrufe, antwort = fritteuse
+    antwort["text"] = ""
+    a = await fake_jarvis.frage({"id": "1", **PROGRAMM})
+    assert a["ok"] is True and a["daten"] == {"vorher": "alt", "nachher": "alt"} and len(aufrufe) == 1
+
+
+@pytest.mark.parametrize("aenderung", [{"temperatur": 300}, {"temperatur": "180"}, {"zeit": 0}, {"zone": ""}, {"modus": "x{{ 1 }}"}])
+async def test_airfryer_falsche_werte(hass, fritteuse, fake_jarvis, aenderung):
+    aufrufe, _ = fritteuse
+    a = await fake_jarvis.frage({"id": "1", **PROGRAMM, **aenderung})
+    assert a["ok"] is False and a["fehler"]["code"] == "invalid" and aufrufe == []
+
+
+async def test_airfryer_skript_kommt_nicht_von_jarvis(hass, fritteuse, fake_jarvis):
+    aufrufe, _ = fritteuse
+    await fake_jarvis.frage({"id": "1", **PROGRAMM, "entity_id": "script.anderes", "skript": "script.anderes", "variables": {"x": 1}})
+    assert aufrufe[0]["entity_id"] == "script.airfryer_programm" and set(aufrufe[0]["variables"]) == {"zone", "modus", "temperatur", "zeit"}
+
+
+@pytest.mark.parametrize("skript,code", [("", "nicht_eingerichtet"), ("script.gibt_es_nicht", "nicht_gefunden"), ("switch.steckdose", "nicht_gefunden")])
+async def test_airfryer_ohne_skript(hass, eintrag, fritteuse, fake_jarvis, skript, code):
+    aufrufe, _ = fritteuse
+    hass.states.async_set("switch.steckdose", "off")
+    eintrag.runtime_data.client.airfryer.skript = skript
+    a = await fake_jarvis.frage({"id": "1", **PROGRAMM})
+    assert a["ok"] is False and a["fehler"]["code"] == code and aufrufe == []
+
+
+async def test_gateway_anfrage_wird_sofort_abgelehnt(hass, eintrag, fake_jarvis):
+    a = await fake_jarvis.frage({"id": "7", "typ": "gateway", "methode": "POST", "pfad": "/call", "body": {"entity_id": "lock.tuer"}})
+    assert a["ok"] is False and a["fehler"]["code"] == "not_allowed"
 
 
 # ---------- Anmeldung, hallo, Entitaeten
 async def test_anmeldung_und_hallo(hass, daten, fake_jarvis):
-    e = MockConfigEntry(domain=DOMAIN, data=daten, unique_id="haupt")
+    e = MockConfigEntry(domain=DOMAIN, data=daten, unique_id="haupt", version=2)
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     h = await fake_jarvis.naechste("hallo")
     assert fake_jarvis.kopfzeilen[0]["Authorization"] == f"Bearer {JARVIS_TOKEN}"
     assert fake_jarvis.abfragen[0]["instanz"] == "haupt" and fake_jarvis.abfragen[0]["version"]
-    assert h["instanz"] == "haupt" and h["ha_version"] and h["gateway"] == {"ok": True, "version": "1.2.3"}
+    assert h["instanz"] == "haupt" and h["ha_version"] and h["kann"] == ["airfryer"]
 
 
 async def test_ping_pong(hass, eintrag, fake_jarvis):
@@ -237,7 +311,7 @@ async def test_getrennt_und_reconnect(hass, eintrag, fake_jarvis):
 
 
 async def test_jarvis_nicht_da_service(hass, daten):
-    e = MockConfigEntry(domain=DOMAIN, data={**daten, CONF_JARVIS_URL: "ws://127.0.0.1:9/ws/ha"}, unique_id="haupt")
+    e = MockConfigEntry(domain=DOMAIN, data={**daten, CONF_JARVIS_URL: "ws://127.0.0.1:9/ws/ha"}, unique_id="haupt", version=2)
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await asyncio.sleep(0.1)
@@ -247,72 +321,23 @@ async def test_jarvis_nicht_da_service(hass, daten):
     assert await hass.config_entries.async_unload(e.entry_id)
 
 
-# ---------- Durchleitung Gateway
-async def test_gateway_durchleitung(hass, eintrag, fake_jarvis, fake_gateway):
-    a = await fake_jarvis.frage({"id": "1", "typ": "gateway", "methode": "GET", "pfad": "/entities/sensor.test"})
-    assert a["ok"] is True and a["status"] == 200 and a["daten"]["state"] == "1"
-    h = fake_gateway.aufrufe[-1]
-    assert h[2]["X-API-Token"] == GATEWAY_TOKEN
-    a = await fake_jarvis.frage({"id": "2", "typ": "gateway", "methode": "POST", "pfad": "/call", "body": {"entity_id": "x"}})
-    assert a["ok"] and a["daten"]["echo"] == {"entity_id": "x"}
-    a = await fake_jarvis.frage({"id": "3", "typ": "gateway", "methode": "GET", "pfad": "/entities/nope"})
-    assert a["ok"] is False and a["status"] == 404 and a["daten"]["code"] == "not_found"
-
-
-@pytest.mark.parametrize("pfad", ["/../x", "/entities/../health", "/config", "/entities/%2e%2e", "/entities/a b"])
-async def test_gateway_positivliste(hass, eintrag, fake_jarvis, fake_gateway, pfad):
-    n = len(fake_gateway.aufrufe)
-    a = await fake_jarvis.frage({"id": "9", "typ": "gateway", "methode": "GET", "pfad": pfad})
-    assert a["ok"] is False and a["fehler"]["code"] == "not_allowed"
-    a = await fake_jarvis.frage({"id": "10", "typ": "gateway", "methode": "DELETE", "pfad": "/entities"})
-    assert a["fehler"]["code"] == "not_allowed"
-    assert len(fake_gateway.aufrufe) == n
-
-
-async def test_gateway_nicht_erreichbar(hass, eintrag, fake_jarvis):
-    hass.config_entries.async_entries(DOMAIN)[0].runtime_data.client.gateway._basis = "http://127.0.0.1:9"
-    a = await fake_jarvis.frage({"id": "1", "typ": "gateway", "methode": "GET", "pfad": "/health"})
-    assert a["ok"] is False and a["fehler"]["code"] == "gateway_unreachable"
-
-
-# ---------- Zustands-Push
-async def test_zustand_push(hass, eintrag, fake_jarvis, fake_gateway, monkeypatch):
-    monkeypatch.setattr(zustand, "ENTPRELLUNG_S", 0.1)
-    fake_gateway.entitaeten["sensor.geheim"] = {"state": "9", "attributes": {}}
-    a = await fake_jarvis.frage({"id": "abo1", "typ": "abo", "entities": ["sensor.test", "sensor.nichtfrei"]})
-    assert a["ok"] is True
-    await asyncio.sleep(0.2)
-    push = eintrag.runtime_data.push
-    assert push.abo == {"sensor.test", "sensor.nichtfrei"}
-    assert {"sensor.test", "sensor.geheim"} <= push.freigegeben
-    fake_gateway.entitaeten["sensor.test"] = {"state": "5", "attributes": {"einheit": "W"}}
-    for w in ("2", "3", "5"):
-        hass.states.async_set("sensor.test", w)
-    hass.states.async_set("sensor.nichtfrei", "1")
-    hass.states.async_set("sensor.geheim", "1")
-    z = await fake_jarvis.naechste("zustand")
-    assert z == {"typ": "zustand", "entity_id": "sensor.test", "zustand": "5", "attribute": {"einheit": "W"}}
-    await asyncio.sleep(0.4)
-    assert fake_jarvis.empfangen.empty()
-
-
 # ---------- Diagnose, Unload, Reload
-async def test_diagnose_ohne_geheimnisse(hass, hass_client, eintrag, fake_jarvis, fake_gateway):
+async def test_diagnose_ohne_geheimnisse(hass, hass_client, eintrag, fake_jarvis):
     d = await get_diagnostics_for_config_entry(hass, hass_client, eintrag)
     text = str(d)
-    for geheim in (JARVIS_TOKEN, GATEWAY_TOKEN, fake_jarvis.url, fake_gateway.url):
+    for geheim in (JARVIS_TOKEN, fake_jarvis.url):
         assert geheim not in text
     assert d["status"]["verbunden"] is True
 
 
 async def test_token_nicht_im_log(hass, caplog, daten, fake_jarvis):
     caplog.set_level(logging.DEBUG)
-    e = MockConfigEntry(domain=DOMAIN, data={**daten, CONF_JARVIS_TOKEN: "falsch-falsch-falsch"}, unique_id="haupt")
+    e = MockConfigEntry(domain=DOMAIN, data={**daten, CONF_JARVIS_TOKEN: "falsch-falsch-falsch"}, unique_id="haupt", version=2)
     e.add_to_hass(hass)
     await hass.config_entries.async_setup(e.entry_id)
     await asyncio.sleep(0.2)
     await hass.config_entries.async_unload(e.entry_id)
-    assert "falsch-falsch-falsch" not in caplog.text and GATEWAY_TOKEN not in caplog.text
+    assert "falsch-falsch-falsch" not in caplog.text
 
 
 async def test_unload_reload(hass, eintrag, fake_jarvis):
@@ -333,10 +358,12 @@ async def test_unload_reload(hass, eintrag, fake_jarvis):
     assert await hass.config_entries.async_unload(eintrag.entry_id)
 
 
-def test_kein_freier_service_aufruf():
+def test_nur_der_eine_service_aufruf():
+    """Ausser dem Airfryer-Skript ruft die Integration nichts in Home Assistant auf."""
     import pathlib
-    for f in pathlib.Path("custom_components/jarvis").glob("*.py"):
-        assert "async_call(" not in f.read_text(), f.name
+    treffer = {f.name: f.read_text(encoding="utf-8").count("async_call(") for f in pathlib.Path("custom_components/jarvis").glob("*.py")}
+    assert {n: k for n, k in treffer.items() if k} == {"airfryer.py": 1}
+    assert 'async_call("script", "turn_on", {"entity_id": self.skript' in pathlib.Path("custom_components/jarvis/airfryer.py").read_text(encoding="utf-8")
 
 
 def _texte(knoten):

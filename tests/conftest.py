@@ -11,11 +11,9 @@ from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.jarvis import client as client_modul
-from custom_components.jarvis.const import (CONF_GATEWAY_TOKEN, CONF_GATEWAY_URL, CONF_INSTANZ, CONF_JARVIS_TOKEN,
-                                            CONF_JARVIS_URL, DOMAIN)
+from custom_components.jarvis.const import CONF_INSTANZ, CONF_JARVIS_TOKEN, CONF_JARVIS_URL, DOMAIN
 
 JARVIS_TOKEN = "jarvis-test-token-1234567890"
-GATEWAY_TOKEN = "gateway-test-token-abcdefghij"
 
 
 @pytest.fixture(autouse=True)
@@ -99,37 +97,6 @@ class FakeJarvis:
         await self.ws.close()
 
 
-class FakeGateway:
-    def __init__(self) -> None:
-        self.aufrufe: list[tuple[str, str, dict, bytes]] = []
-        self.entitaeten = {"sensor.test": {"state": "1", "attributes": {"friendly_name": "Test"}}}
-        self.version = "1.2.3"
-
-    def _pruefen(self, request: web.Request):
-        self.aufrufe.append((request.method, request.path, dict(request.headers), b""))
-        if request.headers.get("X-API-Token") != GATEWAY_TOKEN:
-            return web.json_response({"error": "unauthorized"}, status=401)
-
-    async def health(self, request):
-        return self._pruefen(request) or web.json_response({"ok": True, "version": self.version})
-
-    async def liste(self, request):
-        return self._pruefen(request) or web.json_response(
-            {"entities": [{"entity_id": k, "name": k, "state": v["state"], "attributes": v["attributes"]} for k, v in self.entitaeten.items()]})
-
-    async def eine(self, request):
-        e = self._pruefen(request)
-        if e:
-            return e
-        k = request.match_info["eid"]
-        if k not in self.entitaeten:
-            return web.json_response({"code": "not_found"}, status=404)
-        return web.json_response({"entity_id": k, **self.entitaeten[k]})
-
-    async def call(self, request):
-        return self._pruefen(request) or web.json_response({"ok": True, "echo": await request.json()})
-
-
 @pytest.fixture
 async def fake_jarvis():
     f = FakeJarvis()
@@ -146,29 +113,13 @@ async def fake_jarvis():
 
 
 @pytest.fixture
-async def fake_gateway():
-    g = FakeGateway()
-    app = web.Application()
-    app.router.add_get("/api/v1/health", g.health)
-    app.router.add_get("/api/v1/entities", g.liste)
-    app.router.add_get("/api/v1/entities/{eid}", g.eine)
-    app.router.add_post("/api/v1/call", g.call)
-    server = TestServer(app)
-    await server.start_server()
-    g.url = f"http://127.0.0.1:{server.port}"
-    yield g
-    await server.close()
-
-
-@pytest.fixture
-def daten(fake_jarvis, fake_gateway):
-    return {CONF_INSTANZ: "haupt", CONF_JARVIS_URL: fake_jarvis.url, CONF_JARVIS_TOKEN: JARVIS_TOKEN,
-            CONF_GATEWAY_URL: fake_gateway.url, CONF_GATEWAY_TOKEN: GATEWAY_TOKEN}
+def daten(fake_jarvis):
+    return {CONF_INSTANZ: "haupt", CONF_JARVIS_URL: fake_jarvis.url, CONF_JARVIS_TOKEN: JARVIS_TOKEN}
 
 
 @pytest.fixture
 async def eintrag(hass, daten, fake_jarvis):
-    e = MockConfigEntry(domain=DOMAIN, data=daten, unique_id="haupt", title="Jarvis (haupt)")
+    e = MockConfigEntry(domain=DOMAIN, data=daten, unique_id="haupt", title="Jarvis (haupt)", version=2)
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await asyncio.wait_for(fake_jarvis.verbunden.wait(), 5)

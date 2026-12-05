@@ -7,7 +7,7 @@
 One connection between the self-hosted family assistant **Jarvis** and Home Assistant:
 
 ```
-Jarvis (NAS, Docker)  <-- WebSocket (outbound from HA) -->  Integration "jarvis"  -->  Gateway add-on  -->  Home Assistant
+Jarvis (NAS, Docker)  <-- WebSocket (outbound from HA) -->  Integration "jarvis"  -->  Home Assistant
 ```
 
 ---
@@ -16,17 +16,24 @@ Jarvis (NAS, Docker)  <-- WebSocket (outbound from HA) -->  Integration "jarvis"
 
 ### Was macht die Integration?
 
-- Verbindet sich **ausgehend** per WebSocket mit Jarvis (`ws://<NAS-IP>:8340/ws/ha`) – kein offener Port in Home Assistant nötig.
-- Reicht Anfragen von Jarvis an das **Jarvis-Gateway-Add-on** durch (nur eine feste Positivliste von Pfaden).
-- Meldet Zustandsänderungen der im Gateway freigegebenen Entitäten an Jarvis.
-- Stellt Dienste, Sensoren, ein Ereignis, Routinen-Ereignisse und vier Kalender für Timer, Meldungen und Aufgaben bereit.
+- Verbindet sich **ausgehend** per WebSocket mit Jarvis (`ws://<NAS-IP>:8340/ws/ha`, am besten über das Heimnetz) – kein offener Port in Home Assistant nötig.
+- Stellt Dienste, Sensoren, ein Ereignis und vier Kalender für Timer, Meldungen und Aufgaben bereit.
+- Führt für Jarvis genau **eines** aus: ein Airfryer-Programm an das hier gewählte Skript geben. Sonst steuert Jarvis nichts.
 
 ### Installation (HACS)
 
 1. HACS → Integrationen → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/Shadowlord31/ha-jarvis` (Kategorie *Integration*).
 2. **Jarvis** installieren und Home Assistant **neu starten** (nicht nur den Browser neu laden).
-3. In Jarvis (`config.json`) `"ha_integration": {"aktiv": true, "token": "<mind. 16 Zeichen>"}` setzen und den Container neu starten.
-4. Einstellungen → Geräte & Dienste → Integration hinzufügen → **Jarvis**: Instanz, Jarvis-Adresse und -Token, Gateway-Adresse (Standard `http://3744e95d-jarvis-gateway:3003`) und Gateway-Token eintragen. Beide Verbindungen werden geprüft.
+3. In der Jarvis-Admin-Seite unter Verbindungen die Home-Assistant-Integration einschalten und ein Token (mind. 16 Zeichen) setzen.
+4. Einstellungen → Geräte & Dienste → Integration hinzufügen → **Jarvis**: Instanz, Jarvis-Adresse im Heimnetz und Token; optional Airfryer-Skript und Meldungs-Sensor.
+
+### Update von 0.4.x
+
+Die Einrichtung stellt sich beim ersten Start selbst um: Gateway-Adresse und -Token werden gelöscht, die Routinen-Ereignisse (`event.jarvis_routine_*`) entfernt, als Airfryer-Skript wird `script.airfryer_programm` und als Sensor `sensor.cosori_dual_blaze_letzte_meldung` eingetragen. Abweichende Namen wählst du unter **Konfigurieren**. Automationen, die auf `event.jarvis_routine_*` hören, laufen nicht mehr. Das Gateway-Add-on braucht die Integration nicht mehr.
+
+### Airfryer
+
+Jarvis schickt nur Zone, Modus, Temperatur (35–240 °C) und Zeit (1–720 Minuten). Die Integration startet damit das gewählte Skript (Variablen `zone`, `modus`, `temperatur`, `zeit`), wartet bis zu 15 Sekunden auf eine neue Meldung des Sensors und gibt sie an Jarvis zurück. Rückfrage und Berechtigung prüft Jarvis.
 
 ### Dienste
 
@@ -61,37 +68,6 @@ Antwort: `erreicht` (Zahl der Verbindungen), `personen` (erreichte Personen), `n
 
 `binary_sensor.jarvis_verbunden`, `sensor.jarvis_aktive_timer`, `sensor.jarvis_naechster_timer`, `event.jarvis_ereignisse` (`timer_fertig`, `erinnerung_faellig`). Ist Jarvis nicht erreichbar, sind die Sensoren *nicht verfügbar* und die Dienste melden „Jarvis ist nicht erreichbar“. Es wird nichts zwischengespeichert.
 
-### Routinen (ab 0.4.0)
-
-Je Jarvis-Routine mit eingeschalteter Übergabe (Jarvis-Admin → *Routinen*) gibt es `event.jarvis_routine_<id>` (die ID zeigt der Jarvis-Admin mit Kopierknopf). Ereignistyp `gestartet`, Attribute `routine_id`, `name`, `person` (Name oder `unbekannt`) und `geraet` (Gerätename in Jarvis). **Die Integration führt selbst nichts aus** – was passiert, legst du in Automationen fest.
-
-- Anlegen, Umbenennen, Deaktivieren und Löschen in Jarvis kommt ohne Neustart an. Deaktivierte Routinen sind *nicht verfügbar*, gelöschte verschwinden.
-- Ist die Verbindung weg, sind die Entitäten nicht verfügbar, gelöscht wird dabei nichts. Verpasste Ereignisse werden nicht nachgeholt.
-- Voraussetzung ist ein Jarvis-Stand mit Routinen; mit einem älteren passiert nichts.
-
-Beispiel-Automation:
-
-```yaml
-- alias: Nach der Guten-Morgen-Routine
-  triggers:
-    - trigger: state
-      entity_id: event.jarvis_routine_guten_morgen
-  conditions:
-    # nicht beim Wiederverbinden oder Neustart auslösen
-    - condition: template
-      value_template: >
-        {{ trigger.from_state is not none and trigger.from_state.state != 'unavailable'
-           and trigger.to_state.state not in ['unavailable', 'unknown'] }}
-    - condition: template
-      value_template: "{{ trigger.to_state.attributes.geraet == 'Echo Küche' }}"
-    - condition: template
-      value_template: "{{ trigger.to_state.attributes.person in ['unbekannt', 'Anna'] }}"
-  actions:
-    - action: light.turn_on
-      target:
-        entity_id: light.kueche
-```
-
 ### Kalender (ab 0.3.0, nur Anzeige)
 
 Vier Kalender-Entitäten zeigen, was in Jarvis ansteht: `calendar.jarvis_haupt_termine`, `calendar.jarvis_haupt_geburtstage`, `calendar.jarvis_haupt_aufgaben`, `calendar.jarvis_haupt_dienst` (der Teil nach `jarvis_` ist der Instanzname; in einer englischen HA-Oberfläche heißen sie *Appointments*, *Birthdays*, *Tasks*, *Duty*). Anlegen, Ändern und Abhaken bleibt in Jarvis.
@@ -111,17 +87,18 @@ Siehe [SECURITY.md](SECURITY.md). Zugangsdaten stehen nur im Config Entry; die D
 
 ### What does it do?
 
-- Connects **outbound** via WebSocket to Jarvis (`ws://<NAS-IP>:8340/ws/ha`) – no open port needed in Home Assistant.
-- Forwards Jarvis requests to the **Jarvis gateway add-on** (fixed allow-list of paths only).
-- Reports state changes of entities released by the gateway to Jarvis.
-- Provides services, sensors and an event entity for timers, notices and tasks.
+- Connects **outbound** via WebSocket to Jarvis (`ws://<NAS-IP>:8340/ws/ha`, preferably over the home network) – no open port needed in Home Assistant.
+- Provides services, sensors, an event entity and four calendars for timers, notices and tasks.
+- Executes exactly **one** thing for Jarvis: handing an air fryer programme to the script chosen here.
 
 ### Installation (HACS)
 
 1. HACS → Integrations → ⋮ → *Custom repositories* → `https://github.com/Shadowlord31/ha-jarvis` (type *Integration*).
 2. Install **Jarvis** and **restart** Home Assistant (a browser reload is not enough).
-3. In Jarvis' `config.json` set `"ha_integration": {"aktiv": true, "token": "<at least 16 characters>"}` and restart the container.
-4. Settings → Devices & services → Add integration → **Jarvis**: instance, Jarvis address and token, gateway address (default `http://3744e95d-jarvis-gateway:3003`) and gateway token. Both connections are checked.
+3. In the Jarvis admin page (connections) enable the Home Assistant integration and set a token (at least 16 characters).
+4. Settings → Devices & services → Add integration → **Jarvis**: instance, Jarvis address in the home network and token; optionally air fryer script and message sensor.
+
+Updating from 0.4.x migrates the setup by itself: gateway address and token and the routine events are removed; the air fryer script and sensor get their usual default names.
 
 ### Services
 
@@ -130,10 +107,6 @@ Siehe [SECURITY.md](SECURITY.md). Zugangsdaten stehen nur im Config Entry; die D
 ### Entities (device "Jarvis (<instance>)")
 
 `binary_sensor.jarvis_verbunden`, `sensor.jarvis_aktive_timer`, `sensor.jarvis_naechster_timer`, `event.jarvis_ereignisse`. While Jarvis is unreachable the sensors are *unavailable* and services raise "Jarvis ist nicht erreichbar". Nothing is cached.
-
-### Routines (since 0.4.0)
-
-Every Jarvis routine with hand-over enabled (Jarvis admin → *Routinen*) gets `event.jarvis_routine_<id>`. Event type `gestartet`, attributes `routine_id`, `name`, `person` (name or `unbekannt`) and `geraet` (device name in Jarvis). The integration runs no actions itself; use automations (trigger on the state change, condition on `person`/`geraet`, ignore transitions from `unavailable`, see the example in the German section). Creating, renaming, disabling and deleting in Jarvis arrives without a restart; a dropped connection deletes nothing and missed events are not replayed.
 
 ### Calendars (since 0.3.0, display only)
 

@@ -8,20 +8,20 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.selector import (SelectSelector, SelectSelectorConfig, TextSelector, TextSelectorConfig,
-                                            TextSelectorType)
+from homeassistant.helpers.selector import (EntitySelector, EntitySelectorConfig, SelectSelector, SelectSelectorConfig,
+                                            TextSelector, TextSelectorConfig, TextSelectorType)
 
 from .client import ws_adresse
-from .const import (CONF_GATEWAY_TOKEN, CONF_GATEWAY_URL, CONF_INSTANZ, CONF_JARVIS_TOKEN, CONF_JARVIS_URL, DOMAIN,
-                    INSTANZEN, STANDARD_GATEWAY_URL, STANDARD_INSTANZ, VERBINDEN_ZEIT, VERSION)
-from .gateway_zugang import GatewayFehler, GatewayZugang
+from .const import (CONF_AIRFRYER_SENSOR, CONF_AIRFRYER_SKRIPT, CONF_INSTANZ, CONF_JARVIS_TOKEN, CONF_JARVIS_URL, DOMAIN,
+                    INSTANZEN, STANDARD_INSTANZ, VERBINDEN_ZEIT, VERSION)
 
 _LOGGER = logging.getLogger(__name__)
 _PW = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+_AIRFRYER = {CONF_AIRFRYER_SKRIPT: "script", CONF_AIRFRYER_SENSOR: "sensor"}          # Feld -> Domain der Auswahl
 
 
 async def pruefen(hass, d: dict) -> dict[str, str]:
-    """Prueft beide Verbindungen; gibt Fehler als {Feld: Schluessel} zurueck (leer = alles gut)."""
+    """Prueft die Verbindung zu Jarvis; gibt Fehler als {Feld: Schluessel} zurueck (leer = alles gut)."""
     fehler: dict[str, str] = {}
     session = async_get_clientsession(hass)
     try:
@@ -29,18 +29,8 @@ async def pruefen(hass, d: dict) -> dict[str, str]:
     except ValueError:
         fehler[CONF_JARVIS_URL] = "ungueltige_adresse"
         url = None
-    if not str(d[CONF_GATEWAY_URL]).startswith(("http://", "https://")):
-        fehler[CONF_GATEWAY_URL] = "ungueltige_adresse"
     if fehler:
         return fehler
-    try:
-        st, _ = await GatewayZugang(session, d[CONF_GATEWAY_URL], d[CONF_GATEWAY_TOKEN]).anfrage("GET", "/health")
-        if st in (401, 403):
-            fehler[CONF_GATEWAY_TOKEN] = "gateway_token"
-        elif st >= 400:
-            fehler[CONF_GATEWAY_URL] = "gateway_nicht_erreichbar"
-    except GatewayFehler:
-        fehler[CONF_GATEWAY_URL] = "gateway_nicht_erreichbar"
     try:
         async with session.ws_connect(url, headers={"Authorization": f"Bearer {d[CONF_JARVIS_TOKEN]}"},
                                       params={"instanz": d[CONF_INSTANZ], "version": VERSION}, timeout=aiohttp.ClientWSTimeout(ws_close=VERBINDEN_ZEIT)) as ws:
@@ -58,19 +48,20 @@ async def pruefen(hass, d: dict) -> dict[str, str]:
     return fehler
 
 
-def _schema(v: dict) -> vol.Schema:
-    return vol.Schema({
-        vol.Required(CONF_INSTANZ, default=v.get(CONF_INSTANZ, STANDARD_INSTANZ)): SelectSelector(
-            SelectSelectorConfig(options=list(INSTANZEN), translation_key="instanz")),
-        vol.Required(CONF_JARVIS_URL, default=v.get(CONF_JARVIS_URL, "ws://")): str,
-        vol.Required(CONF_JARVIS_TOKEN, default=v.get(CONF_JARVIS_TOKEN, "")): _PW,
-        vol.Required(CONF_GATEWAY_URL, default=v.get(CONF_GATEWAY_URL, STANDARD_GATEWAY_URL)): str,
-        vol.Required(CONF_GATEWAY_TOKEN, default=v.get(CONF_GATEWAY_TOKEN, "")): _PW,
-    })
+def _schema(v: dict, instanz: bool = True) -> vol.Schema:
+    felder: dict = {}
+    if instanz:
+        felder[vol.Required(CONF_INSTANZ, default=v.get(CONF_INSTANZ, STANDARD_INSTANZ))] = SelectSelector(
+            SelectSelectorConfig(options=list(INSTANZEN), translation_key="instanz"))
+    felder[vol.Required(CONF_JARVIS_URL, default=v.get(CONF_JARVIS_URL, "ws://"))] = str
+    felder[vol.Required(CONF_JARVIS_TOKEN, default=v.get(CONF_JARVIS_TOKEN, ""))] = _PW
+    for name, domain in _AIRFRYER.items():
+        felder[vol.Optional(name, description={"suggested_value": v.get(name) or None})] = EntitySelector(EntitySelectorConfig(domain=domain))
+    return vol.Schema(felder)
 
 
 class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
-    VERSION = 1
+    VERSION = 2
 
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         fehler: dict[str, str] = {}
@@ -95,10 +86,10 @@ class JarvisOptionsFlow(OptionsFlow):
         aktuell = {**self.config_entry.data, **self.config_entry.options}
         if user_input is not None:
             neu = {**aktuell, **{k: v.strip() if isinstance(v, str) else v for k, v in user_input.items()}}
+            for name in _AIRFRYER:                      # ein geleertes Feld fehlt in der Eingabe: es gilt dann als nicht gewaehlt
+                neu[name] = user_input.get(name) or ""
             fehler = await pruefen(self.hass, neu)
             if not fehler:
-                return self.async_create_entry(data={k: neu[k] for k in (CONF_JARVIS_URL, CONF_JARVIS_TOKEN, CONF_GATEWAY_URL, CONF_GATEWAY_TOKEN)})
+                return self.async_create_entry(data={k: neu[k] for k in (CONF_JARVIS_URL, CONF_JARVIS_TOKEN, *_AIRFRYER)})
             aktuell = neu
-        schema = _schema(aktuell).schema
-        schema = vol.Schema({k: v for k, v in schema.items() if k.schema != CONF_INSTANZ})
-        return self.async_show_form(step_id="init", data_schema=schema, errors=fehler)
+        return self.async_show_form(step_id="init", data_schema=_schema(aktuell, instanz=False), errors=fehler)

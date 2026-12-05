@@ -40,7 +40,7 @@ def _jetzt():
 
 
 async def _einrichten(hass, daten, fake):
-    e = MockConfigEntry(domain=DOMAIN, data=daten, unique_id="haupt", title="Jarvis (haupt)")
+    e = MockConfigEntry(domain=DOMAIN, data=daten, unique_id="haupt", title="Jarvis (haupt)", version=2)
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await asyncio.wait_for(fake.verbunden.wait(), 5)
@@ -70,7 +70,7 @@ async def _abbauen(hass, e):
 
 def test_versionen_gleich():
     manifest = json.loads((Path(kalender_modul.__file__).parent / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.4.0"
+    assert manifest["version"] == VERSION == "0.5.0"
 
 
 async def test_vier_entitaeten(hass, daten, fake_jarvis):
